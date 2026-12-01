@@ -94,8 +94,8 @@ Then open http://127.0.0.1:8000/health or the interactive docs page at http://12
 | Step | What to build | New concepts | Status |
 | --- | --- | --- | --- |
 | 1 | Virtual environment, install FastAPI, `api.py` with `GET /health` | HTTP request/response, endpoints, JSON, status codes, decorators | ✅ Done |
-| 2 | `GET /tasks` returns all tasks as JSON | Importing own modules, opening/closing a connection, `dict(row)`, list comprehensions | ⏭️ Next |
-| 3 | One database connection per request with `Depends` | Dependency injection; SQLite connections and threads | |
+| 2 | `GET /tasks` returns all tasks as JSON | Importing own modules, opening/closing a connection, `dict(row)`, list comprehensions | ✅ Done |
+| 3 | One database connection per request with `Depends` | Dependency injection; SQLite connections and threads | ⏭️ Next |
 | 4 | `POST /tasks` with a Pydantic `TaskCreate` model that reuses the checks in `tasks.py` | Pydantic models, request bodies, `ValueError` → HTTP 422 | |
 | 5 | `PATCH /tasks/{id}` (complete, edit) and `DELETE /tasks/{id}`, 404 for unknown IDs | Path parameters, HTTP methods, status codes | |
 | 6 | `GET /tasks/today`, `/tasks/week`, and `GET /tasks?status=open&category=work` | Query parameters | |
@@ -112,21 +112,26 @@ After this milestone, Version 3 (AI assistant) becomes a `POST /assistant/propos
 - Endpoints `return` data instead of using `print()`: `print()` only reaches the server's terminal, never the client.
 - FastAPI converts returned dictionaries and lists to JSON automatically (`True` → `true`, `None` → `null`). A tuple becomes a JSON array.
 - `curl -i http://127.0.0.1:8000/health` shows the response headers, including `content-type: application/json`.
+- A trailing comma turns a value into a tuple: `return {...},` sent the JSON wrapped in `[ ]`.
+- `requirements.txt` lists what the app needs to **run** (FastAPI); `requirements-dev.txt` lists what only the developer needs (pytest). A server running the app installs only the first.
+
+### What was learned in step 2
+
+- `api.py` imports `database` like any other module, so the API reuses the same SQL as the terminal app.
+- `database.get_tasks()` returns `sqlite3.Row` objects (tuple-like, readable by column name). `[dict(row) for row in rows]` is a list comprehension: a short `for` loop that builds a list.
+- Without `dict()`, it still works: FastAPI's `jsonable_encoder` quietly tries `dict(obj)` on types it doesn't know. Writing `dict(row)` makes the conversion visible instead of relying on hidden behaviour.
+- `try` / `finally` closes the connection on every request. `finally` runs even after `return`; the value is already computed (plain dicts), so closing is safe.
+- `completed` comes back as `0`/`1`, not `true`/`false`: SQLite has no boolean type, so the column is an `INTEGER` with `CHECK (completed IN (0, 1))`. A JavaScript frontend prefers real booleans (`task.completed === true`, checkbox bindings). Step 4 fixes this with a Pydantic `completed: bool` field.
+- The terminal app and the API share `agenda.db`, and the API opens a new connection per request, so tasks added with `agenda.py` appear immediately. `"agenda.db"` is a relative path: start both from the project folder.
+- Returning `{"tasks": [...]}` instead of a bare list leaves room to add fields (e.g. `"count"`) later without breaking clients.
 
 ### Where to start next time
 
-1. **Fix the open bug in `api.py`:** the `/health` line ends with a trailing comma (`return {...},`), so it returns a tuple and the JSON comes back wrapped in `[ ]`. Remove the comma and check the result.
-2. **Commit step 1** (`api.py` and `requirements.txt` are not committed yet).
-3. **Open question:** why is FastAPI in `requirements.txt` but pytest in `requirements-dev.txt`?
-4. **Step 2 exercise:** add `GET /tasks` to `api.py`:
-   - `import database` at the top.
-   - Decorate a function such as `list_tasks()` with `@app.get("/tasks")`.
-   - Open a connection with `database.connect()`, get the rows with `database.get_tasks(connection)`, convert each `sqlite3.Row` with `dict(row)` (try a list comprehension: `[something(x) for x in items]`), and return the list.
-   - Close the connection in a `finally` block, like `main()` in `agenda.py`.
-5. **Step 2 experiments:**
-   - Return the rows *without* `dict()` and read the error in the browser and the server terminal. Then put `dict()` back.
-   - Is `completed` shown as `true`/`false` or `0`/`1`? Why (see `CREATE TABLE` in `database.py`)? What would a JavaScript frontend prefer? (Step 4 fixes this with Pydantic.)
-   - Add a task with `python agenda.py`, then reload `/tasks`: both interfaces share `agenda.db`.
+1. **Install the dev tools in the venv:** `pip install -r requirements-dev.txt`, then `python -m pytest` to check everything still passes.
+2. **Step 3 exercise:** every endpoint would repeat the same open / `try` / `finally` / close lines. Replace them with a dependency:
+   - Write a function `get_connection()` that opens a connection, `yield`s it, and closes it in `finally`.
+   - Use it in an endpoint as a parameter: `connection = Depends(get_connection)`.
+   - Question to explore: why does FastAPI need `check_same_thread=False` (or one connection per request) with SQLite? Look up what happens when a connection created in one thread is used in another.
 
 ## 2. Learning objectives
 
