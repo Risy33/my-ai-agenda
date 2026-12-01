@@ -1,7 +1,16 @@
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 import database
 
 app = FastAPI()
+
+
+def get_connection():
+    """Open a database connection for one request and close it afterwards."""
+    connection = database.connect()
+    try:
+        yield connection
+    finally:
+        connection.close()
 
 
 @app.get("/health")
@@ -10,11 +19,7 @@ def get_health():
 
 
 @app.get("/tasks")
-def get_tasks():
-    connection = database.connect()
-    try:
-        tasks = [dict(row) for row in database.get_tasks(connection)]
-        return {"tasks": tasks}
-    finally:
-        connection.close()
-        
+def get_tasks(connection=Depends(get_connection)):
+    tasks = [dict(row) for row in database.get_tasks(connection)]
+    return {"tasks": tasks}
+
