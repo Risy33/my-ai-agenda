@@ -95,8 +95,8 @@ Then open http://127.0.0.1:8000/health or the interactive docs page at http://12
 | --- | --- | --- | --- |
 | 1 | Virtual environment, install FastAPI, `api.py` with `GET /health` | HTTP request/response, endpoints, JSON, status codes, decorators | ✅ Done |
 | 2 | `GET /tasks` returns all tasks as JSON | Importing own modules, opening/closing a connection, `dict(row)`, list comprehensions | ✅ Done |
-| 3 | One database connection per request with `Depends` | Dependency injection; SQLite connections and threads | ⏭️ Next |
-| 4 | `POST /tasks` with a Pydantic `TaskCreate` model that reuses the checks in `tasks.py` | Pydantic models, request bodies, `ValueError` → HTTP 422 | |
+| 3 | One database connection per request with `Depends` | Dependency injection; SQLite connections and threads | ✅ Done |
+| 4 | `POST /tasks` with a Pydantic `TaskCreate` model that reuses the checks in `tasks.py` | Pydantic models, request bodies, `ValueError` → HTTP 422 | ⏭️ Next |
 | 5 | `PATCH /tasks/{id}` (complete, edit) and `DELETE /tasks/{id}`, 404 for unknown IDs | Path parameters, HTTP methods, status codes | |
 | 6 | `GET /tasks/today`, `/tasks/week`, and `GET /tasks?status=open&category=work` | Query parameters | |
 | 7 | Tests with FastAPI's `TestClient` and an in-memory database | Testing an API, overriding dependencies | |
@@ -125,13 +125,30 @@ After this milestone, Version 3 (AI assistant) becomes a `POST /assistant/propos
 - The terminal app and the API share `agenda.db`, and the API opens a new connection per request, so tasks added with `agenda.py` appear immediately. `"agenda.db"` is a relative path: start both from the project folder.
 - Returning `{"tasks": [...]}` instead of a bare list leaves room to add fields (e.g. `"count"`) later without breaking clients.
 
+### What was learned in step 3
+
+- **Dependency injection:** an endpoint declares what it needs as a parameter (`connection=Depends(get_connection)`) and FastAPI provides it. The open/close logic lives in one place instead of being copied into every endpoint.
+- Pass the function itself to `Depends(get_connection)`, without `()`: FastAPI decides when to call it (once per request).
+- **`yield` makes a generator:** `return` hands back a value and ends the function; `yield` hands it back and *pauses*. FastAPI runs `get_connection()` up to `yield`, runs the endpoint, then resumes it so `finally` closes the connection, even if the endpoint raised an error.
+- Parameters with `Depends(...)` are provided by the server, so they do not appear in `/docs`: a client cannot (and should not) send a database connection.
+- A `sqlite3` connection may by default only be used in the thread that created it, and FastAPI runs normal `def` functions in a pool of worker threads. In a test, the dependency and the endpoint ran in the same thread, but FastAPI does not promise that. To decide in step 7: should `api.py` pass `check_same_thread=False`?
+- Newer FastAPI documentation writes dependencies as `connection: Annotated[sqlite3.Connection, Depends(get_connection)]`, which adds a type hint for the editor. It does the same thing.
+
 ### Where to start next time
 
-1. **Install the dev tools in the venv:** `pip install -r requirements-dev.txt`, then `python -m pytest` to check everything still passes.
-2. **Step 3 exercise:** every endpoint would repeat the same open / `try` / `finally` / close lines. Replace them with a dependency:
-   - Write a function `get_connection()` that opens a connection, `yield`s it, and closes it in `finally`.
-   - Use it in an endpoint as a parameter: `connection = Depends(get_connection)`.
-   - Question to explore: why does FastAPI need `check_same_thread=False` (or one connection per request) with SQLite? Look up what happens when a connection created in one thread is used in another.
+**Step 4 exercise: `POST /tasks` with a Pydantic model.** A client sends a new task as JSON in the request body; the API validates it with the same rules as the terminal app and saves it.
+
+1. `from pydantic import BaseModel, field_validator` (Pydantic is installed with FastAPI).
+2. Create a class `TaskCreate(BaseModel)` with the fields `title: str`, `due_date: str | None = None`, `priority: str = "medium"`, `category: str | None = None`.
+3. Reuse `tasks.py` instead of writing new rules: add a `@field_validator("title")` method that returns `tasks.parse_title(value)`, and do the same for `due_date`, `priority`, and `category`. When a `parse_...` function raises `ValueError`, Pydantic turns it into an HTTP `422` response automatically.
+4. Add `@app.post("/tasks", status_code=201)` with a parameter `task: TaskCreate` (FastAPI reads it from the JSON body) and `connection=Depends(get_connection)`. Save it with `database.insert_task(...)`.
+5. Test it in `/docs` with "Try it out": a valid task, a blank title, the date `2026-02-30`, and the priority `urgent`. Read the `422` responses.
+
+Questions to explore:
+
+- `database.insert_task()` returns nothing, so what should `POST /tasks` return? Most APIs return the created task with its new `id`. Look up `cursor.lastrowid` in the `sqlite3` docs.
+- `parse_due_date` expects text, but a JSON value can be `null`. What happens when a client sends `"due_date": null`, and how should the validator handle it?
+- `completed` is still `0`/`1` in `GET /tasks`. Could a second model, `Task`, with `completed: bool` fix that? (Look up `response_model`.)
 
 ## 2. Learning objectives
 
