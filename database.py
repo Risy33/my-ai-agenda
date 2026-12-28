@@ -7,6 +7,9 @@ SCHEMA_VERSION = 1
 
 TASK_COLUMNS = "id, title, completed, due_date, priority, category"
 
+# The columns update_task() may change (everything except id).
+EDITABLE_COLUMNS = ("title", "completed", "due_date", "priority", "category")
+
 # The current table structure. The CHECK constraints are a last line of defence:
 # even if a bug (or an AI response) slips past tasks.py, SQLite refuses invalid data.
 CREATE_TASKS_TABLE = """
@@ -171,6 +174,26 @@ def update_priority(connection, task_id, priority):
 
 def update_category(connection, task_id, category):
     connection.execute("UPDATE tasks SET category = ? WHERE id = ?", (category, task_id))
+    connection.commit()
+
+
+def update_task(connection, task_id, changes):
+    """Save several changes at once, e.g. {"title": "New", "due_date": None}.
+
+    It is a single UPDATE, so either every change is saved or none of them is.
+    """
+    for column in changes:
+        if column not in EDITABLE_COLUMNS:
+            raise ValueError(f"Cannot update column '{column}'.")
+    if not changes:
+        return
+
+    # Column names cannot be "?" placeholders, which is why they are checked above.
+    assignments = ", ".join(f"{column} = ?" for column in changes)
+    connection.execute(
+        f"UPDATE tasks SET {assignments} WHERE id = ?",
+        (*changes.values(), task_id),
+    )
     connection.commit()
 
 

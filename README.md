@@ -97,8 +97,8 @@ Then open http://127.0.0.1:8000/health or the interactive docs page at http://12
 | 2 | `GET /tasks` returns all tasks as JSON | Importing own modules, opening/closing a connection, `dict(row)`, list comprehensions | ✅ Done |
 | 3 | One database connection per request with `Depends` | Dependency injection; SQLite connections and threads | ✅ Done |
 | 4 | `POST /tasks` with a Pydantic `TaskCreate` model that reuses the checks in `tasks.py` | Pydantic models, request bodies, `ValueError` → HTTP 422, `response_model` | ✅ Done |
-| 5 | `PATCH /tasks/{id}` (complete, edit) and `DELETE /tasks/{id}`, 404 for unknown IDs | Path parameters, HTTP methods, status codes | ⏭️ Next |
-| 6 | `GET /tasks/today`, `/tasks/week`, and `GET /tasks?status=open&category=work` | Query parameters | |
+| 5 | `PATCH /tasks/{id}` (complete, edit) and `DELETE /tasks/{id}`, 404 for unknown IDs | Path parameters, HTTP methods, status codes, partial updates, atomic `UPDATE` | ✅ Done |
+| 6 | `GET /tasks/today`, `/tasks/week`, and `GET /tasks?status=open&category=work` | Query parameters | ⏭️ Next |
 | 7 | Tests with FastAPI's `TestClient` and an in-memory database | Testing an API, overriding dependencies | |
 | 8 | Update this README and commit | | |
 
@@ -146,21 +146,31 @@ After this milestone, Version 3 (AI assistant) becomes a `POST /assistant/propos
 - `response_model=Task` converts `completed` from `0`/`1` to `false`/`true`, removes fields that are not in the model, and documents the response in `/docs`.
 - `due_date: str | None = None` may be left out; `due_date: str | None` (no default) must be present, but may be `null`.
 
+### What was learned in step 5
+
+- **Path parameters:** in `/tasks/{task_id}`, FastAPI takes the value from the URL. With `task_id: int`, `/tasks/abc` is rejected with a `422`.
+- `raise HTTPException(status_code=404, ...)` stops the endpoint and sends an error. Without that check, deleting an unknown ID would return `204`, because SQL does not treat deleting zero rows as an error.
+- `get_task_or_404()` holds the check that `PATCH` and `DELETE` share.
+- **Inheritance:** `TaskUpdate(TaskCreate)` starts with the fields and validators of `TaskCreate`, so the checks are not copied.
+- **"Not sent" is different from `null`:** `model_dump(exclude_unset=True)` contains only the fields the client sent. Leaving out `due_date` keeps it; `"due_date": null` clears it. `null` is rejected with a `422` for `title`, `priority`, and `completed`.
+- Pydantic does not check default values. Without `exclude_unset=True`, the `None` defaults would reach the database, and its `NOT NULL` constraint would cause a `500`.
+- **Atomic updates:** `database.update_task()` saves all changes with one `UPDATE`, so either all of them are saved or none. Several updates with a `commit()` each could leave a task half-changed.
+- A `?` placeholder can only stand for a value, not a column name. `update_task()` therefore checks column names against `EDITABLE_COLUMNS` before putting them in the SQL.
+
 ### Where to start next time
 
-**Step 5 exercise: `PATCH /tasks/{id}` and `DELETE /tasks/{id}`.** Start with `DELETE`, which is the smaller one.
+**Step 6 exercise: planning views and filters.** Start with `GET /tasks/today`.
 
-1. Add `@app.delete("/tasks/{task_id}", status_code=204)` with a parameter `task_id: int`. FastAPI fills it from the URL. Status `204` means "it worked, and there is nothing to send back".
-2. Look the task up with `database.get_task()`. If the result is `None`, `raise HTTPException(status_code=404, detail="Task not found.")` (import `HTTPException` from `fastapi`). Otherwise, call `database.remove_task()`.
-3. Create a `TaskUpdate(BaseModel)` in which every field is optional: `title`, `due_date`, `priority`, `category`, and `completed`. Reuse the checks in `tasks.py` again.
-4. Add `@app.patch("/tasks/{task_id}", response_model=Task)`. Return `404` for an unknown ID, save only the fields the client sent, and return the updated task.
-5. Test both in `/docs`: an existing task, the ID `99999`, the ID `abc`, and an invalid due date.
+1. Add `@app.get("/tasks/today", response_model=TaskList)`. Like "Today's agenda" in the terminal app, it returns overdue tasks plus tasks due today. Reuse `database.get_overdue_tasks()` and `database.get_tasks_due_between()`, which expect dates as text: `date.today().isoformat()`.
+2. Add `GET /tasks/week` in the same way.
+3. Add optional parameters to `GET /tasks`, such as `status: str = "all"` and `category: str | None = None`, and pass them to `database.get_filtered_tasks()`. A parameter that is not in the path becomes a **query parameter**: `/tasks?status=open&category=work`.
+4. Test in `/docs`: no filters, one filter, both filters, and an invalid status.
 
 Questions to explore:
 
-- How can `PATCH` tell "`due_date` was not sent" (keep it) from "`due_date` is `null`" (clear it)? Look up `model_dump(exclude_unset=True)` in the Pydantic docs.
-- A due date can be cleared with `null`, but a title cannot. What should happen when a client sends `"title": null`?
-- Both endpoints need the same 404 check. How could they share it?
+- The terminal app has both "Next seven days" and "Calendar-week overview". Which one should `/tasks/week` return?
+- `get_filtered_tasks()` raises `ValueError` for an unknown status. What does the client see: a `422` or a `500`? Look up `Literal` in the FastAPI docs.
+- If you later add `GET /tasks/{task_id}`, why must `/tasks/today` be defined above it?
 
 ## 2. Learning objectives
 
