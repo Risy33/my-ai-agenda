@@ -37,6 +37,18 @@ class TaskCreate(BaseModel):
         return tasks.parse_category(value)
 
 
+class TaskUpdate(TaskCreate):
+    """Changes to a task. Every field may be left out; the checks come from TaskCreate.
+
+    The None defaults only mean "not sent". Sending null is allowed for due_date and
+    category (it clears them), but not for the fields below, because they are not "| None".
+    """
+
+    title: str = None
+    priority: str = None
+    completed: bool = None
+
+
 class Task(BaseModel):
     """A saved task, as the API sends it back."""
 
@@ -59,6 +71,14 @@ def get_connection():
         yield connection
     finally:
         connection.close()
+
+
+def get_task_or_404(connection, task_id):
+    """Return the task, or stop the request with a 404 if it does not exist."""
+    task = database.get_task(connection, task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found.")
+    return task
 
 
 @app.get("/health")
@@ -85,9 +105,29 @@ def create_task(task: TaskCreate, connection=Depends(get_connection)):
     return dict(row)
 
 
+@app.patch("/tasks/{task_id}", response_model=Task)
+def update_task(task_id: int, task: TaskUpdate, connection=Depends(get_connection)):
+    get_task_or_404(connection, task_id)
+    changes = task.model_dump(exclude_unset=True)  # only the fields the client sent
+
+    if "title" in changes:
+        database.update_title(connection, task_id, changes["title"])
+    if "due_date" in changes:
+        database.update_due_date(connection, task_id, changes["due_date"])
+    if "priority" in changes:
+        database.update_priority(connection, task_id, changes["priority"])
+    if "category" in changes:
+        database.update_category(connection, task_id, changes["category"])
+    if "completed" in changes:
+        if changes["completed"]:
+            database.mark_completed(connection, task_id)
+        else:
+            database.mark_not_completed(connection, task_id)
+
+    return dict(database.get_task(connection, task_id))
+
+
 @app.delete("/tasks/{task_id}", status_code=204)
 def delete_task(task_id: int, connection=Depends(get_connection)):
-    task = database.get_task(connection, task_id)
-    if task is None:
-        raise HTTPException(status_code=404, detail="Task not found.")
+    get_task_or_404(connection, task_id)
     database.remove_task(connection, task_id)
