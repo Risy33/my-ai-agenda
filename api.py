@@ -37,6 +37,21 @@ class TaskCreate(BaseModel):
         return tasks.parse_category(value)
 
 
+class Task(BaseModel):
+    """A saved task, as the API sends it back."""
+
+    id: int
+    title: str
+    completed: bool  # SQLite stores 0/1; Pydantic turns it into false/true
+    due_date: str | None
+    priority: str
+    category: str | None
+
+
+class TaskList(BaseModel):
+    tasks: list[Task]
+
+
 def get_connection():
     """Open a database connection for one request and close it afterwards."""
     connection = database.connect()
@@ -51,19 +66,20 @@ def get_health():
     return {"status": "healthy", "database": None, "ready": True}
 
 
-@app.get("/tasks")
+@app.get("/tasks", response_model=TaskList)
 def get_tasks(connection=Depends(get_connection)):
     task_list = [dict(row) for row in database.get_tasks(connection)]
     return {"tasks": task_list}
 
 
-@app.post("/tasks", status_code=201)
+@app.post("/tasks", status_code=201, response_model=Task)
 def create_task(task: TaskCreate, connection=Depends(get_connection)):
-    database.insert_task(
+    task_id = database.insert_task(
         connection,
         title=task.title,
         due_date=task.due_date,
         priority=task.priority,
         category=task.category,
     )
-    return {"created": True}  # good enough for now; we'll improve it
+    row = database.get_task(connection, task_id)
+    return dict(row)

@@ -74,7 +74,7 @@ The AI assistant will propose structured tasks for you to review, and only confi
 
 ## Next milestone: web API with FastAPI (in progress)
 
-**Goal:** add a web API with FastAPI as a second interface next to `agenda.py`, reusing `tasks.py` and `database.py` unchanged. This prepares the ground for the Nuxt web interface and the AI assistant (Version 3), and introduces Pydantic for data validation. The terminal app must keep working the whole time.
+**Goal:** add a web API with FastAPI as a second interface next to `agenda.py`, reusing `tasks.py` and `database.py` with only small additions. This prepares the ground for the Nuxt web interface and the AI assistant (Version 3), and introduces Pydantic for data validation. The terminal app must keep working the whole time.
 
 ### Setup
 
@@ -96,8 +96,8 @@ Then open http://127.0.0.1:8000/health or the interactive docs page at http://12
 | 1 | Virtual environment, install FastAPI, `api.py` with `GET /health` | HTTP request/response, endpoints, JSON, status codes, decorators | ✅ Done |
 | 2 | `GET /tasks` returns all tasks as JSON | Importing own modules, opening/closing a connection, `dict(row)`, list comprehensions | ✅ Done |
 | 3 | One database connection per request with `Depends` | Dependency injection; SQLite connections and threads | ✅ Done |
-| 4 | `POST /tasks` with a Pydantic `TaskCreate` model that reuses the checks in `tasks.py` | Pydantic models, request bodies, `ValueError` → HTTP 422 | ⏭️ Next |
-| 5 | `PATCH /tasks/{id}` (complete, edit) and `DELETE /tasks/{id}`, 404 for unknown IDs | Path parameters, HTTP methods, status codes | |
+| 4 | `POST /tasks` with a Pydantic `TaskCreate` model that reuses the checks in `tasks.py` | Pydantic models, request bodies, `ValueError` → HTTP 422, `response_model` | ✅ Done |
+| 5 | `PATCH /tasks/{id}` (complete, edit) and `DELETE /tasks/{id}`, 404 for unknown IDs | Path parameters, HTTP methods, status codes | ⏭️ Next |
 | 6 | `GET /tasks/today`, `/tasks/week`, and `GET /tasks?status=open&category=work` | Query parameters | |
 | 7 | Tests with FastAPI's `TestClient` and an in-memory database | Testing an API, overriding dependencies | |
 | 8 | Update this README and commit | | |
@@ -134,21 +134,33 @@ After this milestone, Version 3 (AI assistant) becomes a `POST /assistant/propos
 - A `sqlite3` connection may by default only be used in the thread that created it, and FastAPI runs normal `def` functions in a pool of worker threads. In a test, the dependency and the endpoint ran in the same thread, but FastAPI does not promise that. To decide in step 7: should `api.py` pass `check_same_thread=False`?
 - Newer FastAPI documentation writes dependencies as `connection: Annotated[sqlite3.Connection, Depends(get_connection)]`, which adds a type hint for the editor. It does the same thing.
 
+### What was learned in step 4
+
+- A Pydantic model describes the JSON a client may send. FastAPI reads the request body, checks it against `TaskCreate`, and only then runs the endpoint.
+- `@field_validator` methods call the `parse_...` functions in `tasks.py`, so the terminal app and the API share the same rules. A `ValueError` becomes an HTTP `422` response with that message.
+- A JSON `null` arrives as `None`. `parse_due_date` and `parse_category` expect text, so their validators return `None` before calling them.
+- `connection.execute()` returns a cursor. After an `INSERT`, `cursor.lastrowid` is the new task's ID, which `insert_task()` now returns.
+- `database.get_task()` uses `fetchone()`, which returns one row, or `None` if no task has that ID.
+- `POST /tasks` returns the saved task, which can differ from what was sent (`" Buy milk "` is saved as `"Buy milk"`). Status `201` means "created".
+- Input and output use separate models: `TaskCreate` is what a client may send, `Task` is what the API returns. The database chooses `id`, and a new task always starts unfinished, so neither `id` nor `completed` is in `TaskCreate`.
+- `response_model=Task` converts `completed` from `0`/`1` to `false`/`true`, removes fields that are not in the model, and documents the response in `/docs`.
+- `due_date: str | None = None` may be left out; `due_date: str | None` (no default) must be present, but may be `null`.
+
 ### Where to start next time
 
-**Step 4 exercise: `POST /tasks` with a Pydantic model.** A client sends a new task as JSON in the request body; the API validates it with the same rules as the terminal app and saves it.
+**Step 5 exercise: `PATCH /tasks/{id}` and `DELETE /tasks/{id}`.** Start with `DELETE`, which is the smaller one.
 
-1. `from pydantic import BaseModel, field_validator` (Pydantic is installed with FastAPI).
-2. Create a class `TaskCreate(BaseModel)` with the fields `title: str`, `due_date: str | None = None`, `priority: str = "medium"`, `category: str | None = None`.
-3. Reuse `tasks.py` instead of writing new rules: add a `@field_validator("title")` method that returns `tasks.parse_title(value)`, and do the same for `due_date`, `priority`, and `category`. When a `parse_...` function raises `ValueError`, Pydantic turns it into an HTTP `422` response automatically.
-4. Add `@app.post("/tasks", status_code=201)` with a parameter `task: TaskCreate` (FastAPI reads it from the JSON body) and `connection=Depends(get_connection)`. Save it with `database.insert_task(...)`.
-5. Test it in `/docs` with "Try it out": a valid task, a blank title, the date `2026-02-30`, and the priority `urgent`. Read the `422` responses.
+1. Add `@app.delete("/tasks/{task_id}", status_code=204)` with a parameter `task_id: int`. FastAPI fills it from the URL. Status `204` means "it worked, and there is nothing to send back".
+2. Look the task up with `database.get_task()`. If the result is `None`, `raise HTTPException(status_code=404, detail="Task not found.")` (import `HTTPException` from `fastapi`). Otherwise, call `database.remove_task()`.
+3. Create a `TaskUpdate(BaseModel)` in which every field is optional: `title`, `due_date`, `priority`, `category`, and `completed`. Reuse the checks in `tasks.py` again.
+4. Add `@app.patch("/tasks/{task_id}", response_model=Task)`. Return `404` for an unknown ID, save only the fields the client sent, and return the updated task.
+5. Test both in `/docs`: an existing task, the ID `99999`, the ID `abc`, and an invalid due date.
 
 Questions to explore:
 
-- `database.insert_task()` returns nothing, so what should `POST /tasks` return? Most APIs return the created task with its new `id`. Look up `cursor.lastrowid` in the `sqlite3` docs.
-- `parse_due_date` expects text, but a JSON value can be `null`. What happens when a client sends `"due_date": null`, and how should the validator handle it?
-- `completed` is still `0`/`1` in `GET /tasks`. Could a second model, `Task`, with `completed: bool` fix that? (Look up `response_model`.)
+- How can `PATCH` tell "`due_date` was not sent" (keep it) from "`due_date` is `null`" (clear it)? Look up `model_dump(exclude_unset=True)` in the Pydantic docs.
+- A due date can be cleared with `null`, but a title cannot. What should happen when a client sends `"title": null`?
+- Both endpoints need the same 404 check. How could they share it?
 
 ## 2. Learning objectives
 
