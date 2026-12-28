@@ -109,21 +109,7 @@ def create_task(task: TaskCreate, connection=Depends(get_connection)):
 def update_task(task_id: int, task: TaskUpdate, connection=Depends(get_connection)):
     get_task_or_404(connection, task_id)
     changes = task.model_dump(exclude_unset=True)  # only the fields the client sent
-
-    if "title" in changes:
-        database.update_title(connection, task_id, changes["title"])
-    if "due_date" in changes:
-        database.update_due_date(connection, task_id, changes["due_date"])
-    if "priority" in changes:
-        database.update_priority(connection, task_id, changes["priority"])
-    if "category" in changes:
-        database.update_category(connection, task_id, changes["category"])
-    if "completed" in changes:
-        if changes["completed"]:
-            database.mark_completed(connection, task_id)
-        else:
-            database.mark_not_completed(connection, task_id)
-
+    database.update_task(connection, task_id, changes)
     return dict(database.get_task(connection, task_id))
 
 

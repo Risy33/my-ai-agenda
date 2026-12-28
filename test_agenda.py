@@ -342,3 +342,38 @@ def test_say_goodbye_uses_singular_for_one_task(connection, capsys):
     agenda.say_goodbye(connection)
 
     assert "There is still 1 task not completed." in capsys.readouterr().out
+
+
+def test_update_task_changes_only_the_given_fields(connection):
+    task_id = database.insert_task(connection, "report", "2026-11-20", "high", "work")
+
+    database.update_task(connection, task_id, {"title": "essay", "due_date": None})
+    database.update_task(connection, task_id, {})  # nothing to change
+
+    task = database.get_task(connection, task_id)
+    assert dict(task) == {
+        "id": task_id,
+        "title": "essay",
+        "completed": 0,
+        "due_date": None,
+        "priority": "high",
+        "category": "work",
+    }
+
+
+def test_update_task_saves_nothing_if_one_change_is_invalid(connection):
+    task_id = database.insert_task(connection, "report", "2026-11-20")
+    before = dict(database.get_task(connection, task_id))
+
+    with pytest.raises(sqlite3.IntegrityError):
+        database.update_task(
+            connection, task_id, {"title": "new", "due_date": None, "priority": None}
+        )
+
+    assert dict(database.get_task(connection, task_id)) == before
+
+
+def test_update_task_rejects_unknown_columns(connection):
+    task_id = database.insert_task(connection, "report")
+    with pytest.raises(ValueError):
+        database.update_task(connection, task_id, {"id": 99})
