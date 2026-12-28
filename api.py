@@ -1,4 +1,4 @@
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, field_validator
 import tasks
 import database
@@ -83,3 +83,13 @@ def create_task(task: TaskCreate, connection=Depends(get_connection)):
     )
     row = database.get_task(connection, task_id)
     return dict(row)
+
+
+@app.delete("/tasks/{task_id}", status_code=204)
+def delete_task(task_id: int, connection=Depends(get_connection)):
+    task = database.get_task(connection, task_id)  
+    if task is None:               
+        raise HTTPException(status_code=404, detail="Task not found.")
+    database.remove_task(connection, task_id)
+
+    
