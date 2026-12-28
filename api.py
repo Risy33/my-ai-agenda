@@ -1,3 +1,6 @@
+from datetime import date, timedelta
+from typing import Literal
+
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, field_validator
 import tasks
@@ -66,7 +69,9 @@ class TaskList(BaseModel):
 
 def get_connection():
     """Open a database connection for one request and close it afterwards."""
-    connection = database.connect()
+    # FastAPI may open, use, and close the connection in different threads. That is safe
+    # here because each request has its own connection and uses it one step at a time.
+    connection = database.connect(check_same_thread=False)
     try:
         yield connection
     finally:
@@ -87,9 +92,36 @@ def get_health():
 
 
 @app.get("/tasks", response_model=TaskList)
-def get_tasks(connection=Depends(get_connection)):
-    task_list = [dict(row) for row in database.get_tasks(connection)]
-    return {"tasks": task_list}
+def get_tasks(
+    status: Literal["all", "open", "completed"] = "all",
+    category: str | None = None,
+    connection=Depends(get_connection),
+):
+    if category is not None:
+        category = tasks.parse_category(category)  # a blank category means no filter
+    rows = database.get_filtered_tasks(connection, status=status, category=category)
+    return {"tasks": [dict(row) for row in rows]}
+
+
+@app.get("/tasks/today", response_model=TaskList)
+def get_tasks_today(connection=Depends(get_connection)):
+    """Unfinished tasks that are overdue or due today."""
+    today = date.today().isoformat()
+    overdue = database.get_overdue_tasks(connection, today)
+    due_today = database.get_tasks_due_between(connection, today, today)
+    return {"tasks": [dict(row) for row in overdue + due_today]}
+
+
+@app.get("/tasks/week", response_model=TaskList)
+def get_tasks_week(connection=Depends(get_connection)):
+    """All tasks due this calendar week (Monday to Sunday), including completed ones."""
+    today = date.today()
+    monday = today - timedelta(days=today.weekday())
+    sunday = monday + timedelta(days=6)
+    rows = database.get_filtered_tasks(
+        connection, start_date=monday.isoformat(), end_date=sunday.isoformat()
+    )
+    return {"tasks": [dict(row) for row in rows]}
 
 
 @app.post("/tasks", status_code=201, response_model=Task)
