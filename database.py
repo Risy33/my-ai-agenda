@@ -129,11 +129,19 @@ def get_filtered_tasks(connection, status="all", start_date=None, end_date=None,
 
 
 def insert_task(connection, title, due_date=None, priority="medium", category=None):
-    connection.execute(
+    cursor = connection.execute(
         "INSERT INTO tasks (title, due_date, priority, category) VALUES (?, ?, ?, ?)",
         (title, due_date, priority, category),
     )
     connection.commit()
+    return cursor.lastrowid
+
+
+def get_task(connection, task_id):
+    return connection.execute(
+        f"SELECT {TASK_COLUMNS} FROM tasks WHERE id = ?",
+        (task_id,),
+    ).fetchone()
 
 
 def mark_completed(connection, task_id):

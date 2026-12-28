@@ -1,7 +1,55 @@
 from fastapi import Depends, FastAPI
+from pydantic import BaseModel, field_validator
+import tasks
 import database
 
 app = FastAPI()
+
+
+class TaskCreate(BaseModel):
+    title: str
+    due_date: str | None = None  # "str or None", default None
+    priority: str = "medium"
+    category: str | None = None
+
+    @field_validator("title")
+    @classmethod
+    def check_title(cls, value):
+        return tasks.parse_title(value)
+
+    @field_validator("priority")
+    @classmethod
+    def check_priority(cls, value):
+        return tasks.parse_priority(value)
+
+    @field_validator("due_date")
+    @classmethod
+    def check_due_date(cls, value):
+        if value is None:  # the client sent "due_date": null
+            return None
+        return tasks.parse_due_date(value)
+
+    @field_validator("category")
+    @classmethod
+    def check_category(cls, value):
+        if value is None:  # the client sent "category": null
+            return None
+        return tasks.parse_category(value)
+
+
+class Task(BaseModel):
+    """A saved task, as the API sends it back."""
+
+    id: int
+    title: str
+    completed: bool  # SQLite stores 0/1; Pydantic turns it into false/true
+    due_date: str | None
+    priority: str
+    category: str | None
+
+
+class TaskList(BaseModel):
+    tasks: list[Task]
 
 
 def get_connection():
@@ -18,8 +66,20 @@ def get_health():
     return {"status": "healthy", "database": None, "ready": True}
 
 
-@app.get("/tasks")
+@app.get("/tasks", response_model=TaskList)
 def get_tasks(connection=Depends(get_connection)):
-    tasks = [dict(row) for row in database.get_tasks(connection)]
-    return {"tasks": tasks}
+    task_list = [dict(row) for row in database.get_tasks(connection)]
+    return {"tasks": task_list}
 
+
+@app.post("/tasks", status_code=201, response_model=Task)
+def create_task(task: TaskCreate, connection=Depends(get_connection)):
+    task_id = database.insert_task(
+        connection,
+        title=task.title,
+        due_date=task.due_date,
+        priority=task.priority,
+        category=task.category,
+    )
+    row = database.get_task(connection, task_id)
+    return dict(row)
