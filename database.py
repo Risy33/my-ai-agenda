@@ -31,8 +31,9 @@ LEGACY_COLUMNS = {
 }
 
 
-def connect(db_file=DB_FILE):
-    connection = sqlite3.connect(db_file)  # opens the file, creating it if needed
+def connect(db_file=DB_FILE, check_same_thread=True):
+    # Opens the file, creating it if needed.
+    connection = sqlite3.connect(db_file, check_same_thread=check_same_thread)
     connection.row_factory = sqlite3.Row  # lets us read columns by name
     version = connection.execute("PRAGMA user_version").fetchone()[0]
     if version < SCHEMA_VERSION:

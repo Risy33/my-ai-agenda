@@ -98,8 +98,8 @@ Then open http://127.0.0.1:8000/health or the interactive docs page at http://12
 | 3 | One database connection per request with `Depends` | Dependency injection; SQLite connections and threads | ✅ Done |
 | 4 | `POST /tasks` with a Pydantic `TaskCreate` model that reuses the checks in `tasks.py` | Pydantic models, request bodies, `ValueError` → HTTP 422, `response_model` | ✅ Done |
 | 5 | `PATCH /tasks/{id}` (complete, edit) and `DELETE /tasks/{id}`, 404 for unknown IDs | Path parameters, HTTP methods, status codes, partial updates, atomic `UPDATE` | ✅ Done |
-| 6 | `GET /tasks/today`, `/tasks/week`, and `GET /tasks?status=open&category=work` | Query parameters | ⏭️ Next |
-| 7 | Tests with FastAPI's `TestClient` and an in-memory database | Testing an API, overriding dependencies | |
+| 6 | `GET /tasks/today`, `/tasks/week`, and `GET /tasks?status=open&category=work` | Query parameters, `Literal` | ✅ Done |
+| 7 | Tests with FastAPI's `TestClient` and an in-memory database | Testing an API, overriding dependencies | ⏭️ Next |
 | 8 | Update this README and commit | | |
 
 After this milestone, Version 3 (AI assistant) becomes a `POST /assistant/propose` endpoint that returns proposed tasks without saving them, plus a confirm call that saves them through the same checks.
@@ -131,7 +131,7 @@ After this milestone, Version 3 (AI assistant) becomes a `POST /assistant/propos
 - Pass the function itself to `Depends(get_connection)`, without `()`: FastAPI decides when to call it (once per request).
 - **`yield` makes a generator:** `return` hands back a value and ends the function; `yield` hands it back and *pauses*. FastAPI runs `get_connection()` up to `yield`, runs the endpoint, then resumes it so `finally` closes the connection, even if the endpoint raised an error.
 - Parameters with `Depends(...)` are provided by the server, so they do not appear in `/docs`: a client cannot (and should not) send a database connection.
-- A `sqlite3` connection may by default only be used in the thread that created it, and FastAPI runs normal `def` functions in a pool of worker threads. In a test, the dependency and the endpoint ran in the same thread, but FastAPI does not promise that. To decide in step 7: should `api.py` pass `check_same_thread=False`?
+- A `sqlite3` connection may by default only be used in the thread that created it, and FastAPI runs normal `def` functions in a pool of worker threads. FastAPI does not promise that one request stays in one thread, so `api.py` passes `check_same_thread=False` (see step 6).
 - Newer FastAPI documentation writes dependencies as `connection: Annotated[sqlite3.Connection, Depends(get_connection)]`, which adds a type hint for the editor. It does the same thing.
 
 ### What was learned in step 4
@@ -157,20 +157,27 @@ After this milestone, Version 3 (AI assistant) becomes a `POST /assistant/propos
 - **Atomic updates:** `database.update_task()` saves all changes with one `UPDATE`, so either all of them are saved or none. Several updates with a `commit()` each could leave a task half-changed.
 - A `?` placeholder can only stand for a value, not a column name. `update_task()` therefore checks column names against `EDITABLE_COLUMNS` before putting them in the SQL.
 
+### What was learned in step 6
+
+- **Query parameters:** a function parameter that is not in the path is read from the part of the URL after `?`, as in `/tasks?status=open&category=work`. A default value makes it optional.
+- `Literal["all", "open", "completed"]` lists the only allowed values. FastAPI answers anything else with a `422` and shows the choices in `/docs`. A `ValueError` raised in `database.py` would have been a `500`.
+- `/tasks/today` returns unfinished tasks that are overdue or due today. `/tasks/week` returns everything due from Monday to Sunday, including completed tasks, like the calendar-week overview in the terminal app.
+- FastAPI tries routes from top to bottom. A future `GET /tasks/{task_id}` must come after `/tasks/today`, or "today" would be treated as an ID.
+- **Threads:** with many requests at once, a connection could be opened in one thread and closed in another, which caused `500` errors. `check_same_thread=False` turns off SQLite's check. That is safe here because connections are never shared between requests.
+
 ### Where to start next time
 
-**Step 6 exercise: planning views and filters.** Start with `GET /tasks/today`.
+**Step 7 exercise: test the API with `TestClient`.** Start with one test for `GET /health`.
 
-1. Add `@app.get("/tasks/today", response_model=TaskList)`. Like "Today's agenda" in the terminal app, it returns overdue tasks plus tasks due today. Reuse `database.get_overdue_tasks()` and `database.get_tasks_due_between()`, which expect dates as text: `date.today().isoformat()`.
-2. Add `GET /tasks/week` in the same way.
-3. Add optional parameters to `GET /tasks`, such as `status: str = "all"` and `category: str | None = None`, and pass them to `database.get_filtered_tasks()`. A parameter that is not in the path becomes a **query parameter**: `/tasks?status=open&category=work`.
-4. Test in `/docs`: no filters, one filter, both filters, and an invalid status.
+1. Create `test_api.py` and import `TestClient` from `fastapi.testclient` and `app` from `api`. `client.get("/health")` returns a response with `.status_code` and `.json()`.
+2. Write a fixture that replaces `get_connection` through `app.dependency_overrides`, so the tests use a `":memory:"` database and never touch `agenda.db`.
+3. Test creating a task, a blank title (`422`), an unknown ID (`404`), and clearing a due date with `PATCH`.
+4. Test the filters, `/tasks/today`, and `/tasks/week`.
 
 Questions to explore:
 
-- The terminal app has both "Next seven days" and "Calendar-week overview". Which one should `/tasks/week` return?
-- `get_filtered_tasks()` raises `ValueError` for an unknown status. What does the client see: a `422` or a `500`? Look up `Literal` in the FastAPI docs.
-- If you later add `GET /tasks/{task_id}`, why must `/tasks/today` be defined above it?
+- Every new `":memory:"` connection is a new, empty database. How can several requests in one test see the same tasks?
+- `/tasks/today` depends on today's date. How can a test stay correct tomorrow?
 
 ## 2. Learning objectives
 
